@@ -52,3 +52,16 @@ test('Smart Money shows origin, timestamps, and partial data without inventing v
   assert(html.includes('Outcome not yet measured'));
   assert(html.includes('—'));
 });
+test('scorecard renders empty and populated states, escaping verdict text', () => {
+  context.renderScore(null);
+  assert(elements.get('#score-rows').innerHTML.includes('not computed'));
+  const s = {n:2, mean_pct:2, median_pct:2, hit_rate_pct:100, net_mean_pct:1.9, t_stat:null, verdict:'<b>x</b>'};
+  const empty = {n:0};
+  context.renderScore({as_of:status.last_success_at, cost_bps:10, min_events:20,
+    signal_edge:{close:{raw:s, vs_sector:s, break_even_cost_bps:200}, t2:{raw:s, vs_sector:s, break_even_cost_bps:null}},
+    priced_in:{live:empty, all:empty}, unusual_volume:{live:empty, all:empty}, latency:{n:0, note:'Only backfilled'},
+    opportunity:{days:7, posts:3}, curated_archive:s});
+  const html = elements.get('#score-rows').innerHTML;
+  assert(html.includes('200 bp') && html.includes('Only backfilled') && html.includes('+1.90%'));
+  assert(!html.includes('<b>x</b>'));
+});

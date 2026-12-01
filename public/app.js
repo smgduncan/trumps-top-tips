@@ -110,7 +110,28 @@ function renderSmart(data) {
     <td>${esc(r.data_status || 'historical snapshot')}<div class="meta">${esc(r.exit_basis || (r.exit_price != null ? 'Curated exit price' : 'Outcome not yet measured'))}</div>${r.errors?.length ? `<div class="meta">${esc(r.errors.join('; '))}</div>` : ''}</td><td>${link(r.source_url,'src ↗')}<div class="meta" title="${esc(r.note)}">${esc(r.note)}</div></td></tr>`).join('')}</tbody></table></div>
     <p class="meta">Score is a descriptive blend of pre-event volume ratios, not a prediction. Short figures show the net cash from selling $1,000 of stock then covering at the measured close.</p>` : '<p>Smart money feed empty.</p>');
 }
-function renderFx(data) {
+function renderScore(data) {
+  const el = $('#score-rows');
+  if (!data?.signal_edge) { el.innerHTML = '<p>Scorecard not computed yet.</p>'; return; }
+  const e = data.signal_edge, cost = data.cost_bps;
+  const share = (x) => x == null ? '—' : `${Number(x).toFixed(1)}%`;
+  const row = (label, s, be) => `<tr><td>${esc(label)}</td><td>${num(s.n)}</td><td>${pct(s.mean_pct)}</td><td>${pct(s.median_pct)}</td>
+    <td>${share(s.hit_rate_pct)}</td><td>${pct(s.net_mean_pct)}</td><td>${s.t_stat == null ? '—' : Number(s.t_stat).toFixed(2)}</td>
+    <td>${be === undefined ? '' : be == null ? '—' : `${num(be)} bp`}</td><td>${esc(s.verdict)}</td></tr>`;
+  const p = data.priced_in, v = data.unusual_volume, l = data.latency, o = data.opportunity, c = data.curated_archive;
+  el.innerHTML = `<p class="meta">As of ${esc(syd(data.as_of))} · assumed round-trip cost ${num(cost)} bp · verdicts need ${num(data.min_events)} independent events</p>
+    <div class="table-wrap"><table><thead><tr><th>Follow the signal</th><th>Events</th><th>Mean</th><th>Median</th><th>Hit rate</th><th>Mean after cost</th><th>t-stat</th><th>Break-even cost</th><th>Verdict</th></tr></thead><tbody>
+    ${row('Entry → same-day close', e.close.raw, e.close.break_even_cost_bps)}${row('Entry → close, vs sector ETF', e.close.vs_sector)}
+    ${row('Entry → T+2 close', e.t2.raw, e.t2.break_even_cost_bps)}${row('Entry → T+2, vs sector ETF', e.t2.vs_sector)}
+    ${row('Curated archive, vs sector (hindsight)', c)}</tbody></table></div>
+    <dl class="score-facts">
+      <dt>Already priced in</dt><dd>Live posts: median adverse gap of ${pct(p.live.median_entry_gap_pct)} between the last pre-post bar and a t+5m entry, with ${share(p.live.median_move_left_pct)} of the move to the close still available (${num(p.live.n)} rows). Including the archive: ${pct(p.all.median_entry_gap_pct)} gap, ${share(p.all.median_move_left_pct)} left (${num(p.all.n)} rows). Over 100% means the t+5m entry got a better price than the pre-post bar.</dd>
+      <dt>Unusual pre-post volume</dt><dd>Median pre-hour volume ${num(v.all.median_pre_1h_ratio)}× typical; ${share(v.all.share_above_2x_pct)} of ${num(v.all.n)} rows above 2×.</dd>
+      <dt>Our collection delay</dt><dd>${l.n ? `Median ${num(l.median_minutes)} min, 90th percentile ${num(l.p90_minutes)} min, ${share(l.within_15_minutes_pct)} within 15 min (${num(l.n)} posts).` : esc(l.note || 'No new posts measured yet.')}</dd>
+      <dt>Opportunity rate (${num(o.days)} days)</dt><dd>${num(o.posts)} posts (${num(o.posts_per_day)}/day); ${num(o.company_mentions)} name a tracked company, ${num(o.mentions_in_session)} during US trading hours; ${num(o.signals)} signals.</dd>
+    </dl>
+    <p class="meta">Signals that share an asset and entry time count as one event. "Avoid" is scored as a short. The curated archive is hand-picked with hindsight and is not evidence of an edge. Paper research only.</p>`;
+}function renderFx(data) {
   const rows = Array.isArray(data?.rows) ? data.rows : [];
   $('#fx-rows').innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Statement</th><th>Asset</th><th>AUD/USD before → after</th><th>Move</th><th>A$1k → US$ before / after</th><th>GBP/USD before → after</th><th>Move</th><th>£1k → US$ before / after</th></tr></thead><tbody>${rows.map(r => `<tr>
     <td>${esc(r.headline)}</td><td>${esc(r.asset)}</td>
@@ -126,14 +147,14 @@ async function refreshDashboard() {
   if (refreshInFlight) return;
   refreshInFlight = true;
   try {
-    const [ev, watch, hist, smart, posts, health] = await Promise.all([
+    const [ev, watch, hist, smart, posts, health, score] = await Promise.all([
       load('events.json'), loadLive('watch.json'), load('history.json'),
-      loadLive('smart.json'), loadLive('posts.json'), loadLive('health.json'),
+      loadLive('smart.json'), loadLive('posts.json'), loadLive('health.json'), loadLive('scorecard.json'),
     ]);
     events = ev && Array.isArray(ev.statements) ? ev : {statements:[],reactions:[]};
     feedHealth = health;
     renderList(); renderWatch(watch); renderSmart(smart); renderFx(smart);
-    renderHistory(hist); renderPosts(posts); renderHealth(health);
+    renderHistory(hist); renderPosts(posts); renderHealth(health); renderScore(score);
     const hash = location.hash.slice(1);
     if (hash && events.statements.some(s => s.statement_id === hash)) select(hash);
   } finally {

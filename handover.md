@@ -91,3 +91,38 @@ orders, brokerage keys or trading actions.
   current".
 - Next check: confirm the scheduled runs at :07/:22/:37/:52 actually appear in
   the Actions list over the next day, and that Feed freshness stays green.
+
+## Thesis scorecard (2 December, later)
+
+Stuart asked for any further metrics that test "can we monetise Trump's
+statements". Added `history/scorecard.py` -> `public/scorecard.json`, run as a
+fifth stage of `watch/refresh.py` (failure is recorded in `health.json` and
+keeps the old file), shown as dashboard section 05 "Thesis scorecard".
+
+Metrics (definitions in the README):
+
+- Signal edge after an assumed **10 bp** round-trip cost, same-day and T+2,
+  raw and versus sector, with t-stat and break-even cost. Overlapping signals
+  (same asset and entry time) count as one independent event. Verdicts are
+  withheld below **20** events.
+- Priced-in gap and share of the move left for a t+5m entrant.
+- Unusual pre-post volume share (> 2× typical).
+- Our collection delay (excludes the backfill; floor is the 15-minute poll).
+- Seven-day opportunity rate: posts, company mentions, in-session mentions.
+- Curated archive excess return, labelled as hindsight-selected.
+
+First real values (2 Dec 10:20 Sydney): 2 independent NVDA events;
+same-day +1.22% mean (break-even 122 bp), T+2 -8.44%; vs sector +0.34% and
+-0.51%. All "insufficient sample". Curated archive +3.07% vs sector, t = 1.17,
+13 rows. 64 posts in 7 days (9.1/day), none naming a tracked company. One new
+post collected 3.2 minutes after publication.
+
+Reading so far: there is no evidence yet of a tradeable edge. Tracked-company
+mentions are rare (none in the past week). The 10 bp cost and 20-event
+threshold are assumptions to revisit as the sample grows.
+
+`scorecard.json` is a live journal: it is committed by the workflow, excluded
+from Vercel builds and read from raw GitHub, like the other four.
+
+Validation: 32 Python tests (15 watch, 17 history) and 5 Node tests pass. A real
+refresh was healthy and the section rendered locally with no page errors.

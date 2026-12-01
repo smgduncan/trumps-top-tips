@@ -1,7 +1,7 @@
 {
-  "as_of": "2026-12-01T23:09:56.859238+00:00",
+  "as_of": "2026-12-01T23:20:34.517181+00:00",
   "source": "https://trumpstruth.org/feed",
-  "latest_post_at": "2026-12-01T21:12:25+00:00",
+  "latest_post_at": "2026-12-01T23:17:07+00:00",
   "fetched_count": 100,
   "invalid_count": 0,
   "posts": [
@@ -804,6 +804,14 @@
       "url": "https://www.trumpstruth.org/statuses/43790",
       "published_at": "2026-12-01T21:12:25+00:00",
       "first_seen_at": "2026-12-01T23:00:52.007043+00:00"
+    },
+    {
+      "post_id": "https://www.trumpstruth.org/statuses/43791",
+      "published": "Tue, 01 Dec 2026 23:17:07 +0000",
+      "text": "Congratulations to both Republicans and Democrats for your Great Wisdom in passing the very Bipartisan American Affordability and Jobs Act of 2026. \u201cPermitting Reform\u201d is a Big Deal, and so good for our Country. Investment will pour in and, literally, millions of High Level Jobs will be created. Many are saying that this is the Most Significant Bipartisan Victory in decades! President DONALD J. TRUMP",
+      "url": "https://www.trumpstruth.org/statuses/43791",
+      "published_at": "2026-12-01T23:17:07+00:00",
+      "first_seen_at": "2026-12-01T23:20:16.802125+00:00"
     }
   ]
 }

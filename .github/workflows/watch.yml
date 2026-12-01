@@ -33,7 +33,7 @@ jobs:
         run: |
           git config user.name "stubot[bot]"
           git config user.email "stubot@users.noreply.github.com"
-          git add public/posts.json public/watch.json public/smart.json public/health.json
+          git add public/posts.json public/watch.json public/smart.json public/scorecard.json public/health.json
           if git diff --cached --quiet; then
             echo "No journal changes"
           else

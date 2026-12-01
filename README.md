@@ -139,3 +139,23 @@ Vercel project is connected to this repository with `outputDirectory: public`.
 Pushes to `main` build the static site. The local home-automation dashboard
 still has its own `/trumps-top-tips` page, but this repository is the canonical
 public version.
+
+## Thesis scorecard
+
+`history/scorecard.py` writes `public/scorecard.json` on every refresh and the
+dashboard shows it as section 05. It asks whether someone who reads a post and
+trades five minutes later could make money:
+
+- **Signal edge:** mean, median, hit rate, mean after an assumed 10 bp round
+  trip, t-stat and break-even cost, for entry to same-day close and to T+2,
+  raw and versus the sector ETF. Signals sharing an asset and entry time count
+  as one event; "avoid" is scored as a short. No verdict below 20 events.
+- **Already priced in:** for moves of at least 0.5%, the adverse gap between
+  the last bar before the post and the t+5m entry, and the share of the move to
+  the close still available.
+- **Unusual pre-post volume:** median pre-hour volume ratio and share above 2×.
+- **Collection delay:** publication to first collection, excluding the initial
+  backfill. This is bounded below by the 15-minute poll.
+- **Opportunity rate:** posts per day, tracked-company mentions, mentions in US
+  regular hours, and signals, over the last 7 days.
+- **Curated archive** is shown separately: it was hand-picked with hindsight.

@@ -1,7 +1,7 @@
 """Refresh all live journals, preserving old data on each component failure."""
 import datetime as dt
 
-from history import smart_money
+from history import scorecard, smart_money
 from watch import collect, desk, health
 from watch.storage import read, write
 
@@ -38,6 +38,14 @@ def run(now=None):
             status["errors"].append(f"Smart Money has {smart['price_error_rows']} live rows with price errors")
     except Exception as exc:
         status["errors"].append(f"Smart Money failed: {type(exc).__name__}: {exc}")
+        smart = read(smart_money.OUT, {"rows": []})
+    try:
+        card = scorecard.refresh(posts=posts["posts"], signals=watch["signals"],
+                                 smart_rows=smart["rows"], now=now)
+        write(scorecard.OUT, card)
+        status["scorecard_success_at"] = now.isoformat()
+    except Exception as exc:
+        status["errors"].append(f"Scorecard failed: {type(exc).__name__}: {exc}")
     issues = health.problems(status, now=now)
     status["status"] = "error" if issues else "healthy"
     status["alerts"] = issues
