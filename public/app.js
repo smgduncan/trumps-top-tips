@@ -16,8 +16,44 @@ const num = (v) => v == null ? '—' : Number(v).toLocaleString('en-AU');
 const rate = (v) => v == null ? '—' : Number(v).toFixed(4);
 const link = (u, label) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '';
 const load = async (url) => { try { const r = await fetch(url, {cache:'no-store'}); return r.ok ? await r.json() : null; } catch { return null; } };
+// Journal-only commits skip Vercel builds (hobby deploy limits), so live journals
+// are read from GitHub, falling back to the deployed copy.
+const LIVE = 'https://raw.githubusercontent.com/smgduncan/trumps-top-tips/main/public/';
+const loadLive = async (name) => (await load(LIVE + name)) || load(name);
 let events = {statements:[],reactions:[]}, state = {q:'', id:null};
 
+function freshness(data, now = Date.now()) {
+  if (!data) return ['Feed status could not be loaded.'];
+  const issues = [...(data.errors || [])];
+  const maxMinutes = Number(data.run_max_minutes || 120);
+  for (const [key, label] of [['last_success_at','Post collection'],['watch_success_at','Signal watch'],['smart_success_at','Smart Money']]) {
+    const time = Date.parse(data[key] || '');
+    if (!Number.isFinite(time) || now - time > maxMinutes * 60000)
+      issues.push(`${label} has not succeeded in the last ${maxMinutes} minutes.`);
+  }
+  const latest = Date.parse(data.latest_post_at || '');
+  const maxHours = Number(data.source_max_hours || 72);
+  if (!Number.isFinite(latest) || now - latest > maxHours * 3600000)
+    issues.push(`Archive has no post within ${maxHours} hours. Publication lag or a quiet account is possible.`);
+  return [...new Set(issues)];
+}
+function renderHealth(data) {
+  const issues = freshness(data);
+  const el = $('#feed-health');
+  el.className = issues.length ? 'feed-health warning' : 'feed-health';
+  el.setAttribute('role', issues.length ? 'alert' : 'status');
+  el.innerHTML = `<strong>${issues.length ? 'Feed needs attention' : 'Feed checks are current'}</strong>
+    <p class="meta">Last successful collection: ${esc(syd(data?.last_success_at))} · Latest archived post: ${esc(syd(data?.latest_post_at))} · ${num(data?.post_count)} collected posts</p>
+    ${issues.length ? `<ul>${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}</ul>` : ''}
+    <p class="meta">Refresh requested every 15 minutes, including nights and weekends. GitHub may delay scheduled runs. Posts come from an independent archive with unknown publication lag.</p>`;
+}
+function renderPosts(data) {
+  const posts = Array.isArray(data?.posts) ? data.posts : [];
+  $('#recent-posts').innerHTML = `<details><summary>Recent collected posts (${posts.length} retained)</summary>
+    <p class="meta">All fetched posts are retained, including posts that do not match a tracked company. Image/video text is not transcribed.</p>
+    ${posts.slice(-10).reverse().map(p => `<p><strong>${esc(syd(p.published_at))}</strong> ${esc(p.text)} ${link(p.url,'Source ↗')}<br><span class="meta">First collected: ${esc(syd(p.first_seen_at))}</span></p>`).join('')}
+    </details>`;
+}
 function renderList() {
   const q = state.q.trim().toLowerCase();
   const rows = events.statements.filter(s => !q || [s.headline,s.excerpt,s.channel,s.topic,(s.tickers||[]).join(' ')].join(' ').toLowerCase().includes(q));
@@ -42,7 +78,7 @@ function select(id) {
 }
 function renderWatch(data) {
   const signals = Array.isArray(data?.signals) ? data.signals : [];
-  $('#signals').innerHTML = `<p class="meta">${signals.length ? `As of ${esc(syd(data.as_of))}` : 'No signals recorded yet'}</p>` + (signals.length ? `<div class="table-wrap"><table><thead><tr><th>Observed</th><th>Asset</th><th>Direction</th><th>Entry</th><th>Close</th><th>T+2</th><th>$1k close / T+2</th><th>Status</th><th>Post</th></tr></thead><tbody>${signals.slice().reverse().map(s => `<tr>
+  $('#signals').innerHTML = `<p class="meta">${data?.as_of ? `Checked ${esc(syd(data.as_of))}` : 'No successful watch run yet'}</p>` + (signals.length ? `<div class="table-wrap"><table><thead><tr><th>Observed</th><th>Asset</th><th>Direction</th><th>Entry</th><th>Close</th><th>T+2</th><th>$1k close / T+2</th><th>Status</th><th>Post</th></tr></thead><tbody>${signals.slice().reverse().map(s => `<tr>
     <td>${esc(syd(s.observed_at))}</td><td>${esc(s.asset)}</td><td>${esc(s.direction)}</td><td>${esc(price(s.entry_price))}</td>
     <td class="${Number(s.close_return_pct)>0?'up':Number(s.close_return_pct)<0?'down':''}">${pct(s.close_return_pct)}</td>
     <td class="${Number(s.t2_return_pct)>0?'up':Number(s.t2_return_pct)<0?'down':''}">${pct(s.t2_return_pct)}</td>
@@ -62,8 +98,8 @@ function renderHistory(data) {
 }
 function renderSmart(data) {
   const rows = Array.isArray(data?.rows) ? data.rows : [];
-  $('#smart-rows').innerHTML = `<p class="meta">${rows.length ? `As of ${esc(syd(data.as_of))}` : 'No smart-money data yet'}</p>` + (rows.length ? `<div class="table-wrap"><table><thead><tr><th>Statement</th><th>Asset</th><th>5m vol ×typical</th><th>1h vol ×typical</th><th>Prior session vol</th><th>Pre-5m move</th><th>Pre-1h up-vol</th><th>Buy $1k before → after</th><th>Short $1k before → after</th><th>Score</th><th>Source</th></tr></thead><tbody>${rows.map(r => `<tr>
-    <td>${esc(r.headline)}${r.time_estimated ? ' <span class="meta">(time proxy)</span>' : ''}</td><td>${esc(r.asset)}</td>
+  $('#smart-rows').innerHTML = `<p class="meta">${rows.length ? `As of ${esc(syd(data.as_of))}` : 'No smart-money data yet'}</p>` + (rows.length ? `<div class="table-wrap"><table><thead><tr><th>Statement</th><th>Asset</th><th>5m vol ×typical</th><th>1h vol ×typical</th><th>Prior session vol</th><th>Pre-5m move</th><th>Pre-1h up-vol</th><th>Buy $1k before → after</th><th>Short $1k before → after</th><th>Score</th><th>Data</th><th>Source</th></tr></thead><tbody>${rows.map(r => `<tr>
+    <td>${esc(r.headline)}<div class="meta">${esc(syd(r.published_at))} · ${r.origin === 'live' ? 'Collected post' : 'Curated archive'}</div>${r.time_estimated ? ' <span class="meta">(time proxy)</span>' : ''}</td><td>${esc(r.asset)}</td>
     <td>${num(r.pre_5m_vs_typical)}${r.pre_5m_volume == null ? '' : `<div class="meta">${num(r.pre_5m_volume)} shares</div>`}</td>
     <td>${num(r.pre_1h_vs_typical)}${r.pre_1h_volume == null ? '' : `<div class="meta">${num(r.pre_1h_volume)} shares</div>`}</td>
     <td>${num(r.prior_day_volume)}</td><td>${pct(r.pre_5m_move_pct)}</td>
@@ -71,7 +107,7 @@ function renderSmart(data) {
     <td>${dollars(r.buy_1000_before)} → ${dollars(r.buy_1000_after)}</td>
     <td>${dollars(r.short_1000_before)} → ${dollars(r.short_1000_after)}</td>
     <td>${r.smart_score == null ? '—' : Number(r.smart_score)}</td>
-    <td>${link(r.source_url,'src ↗')}<div class="meta" title="${esc(r.note)}">${esc(r.note)}</div></td></tr>`).join('')}</tbody></table></div>
+    <td>${esc(r.data_status || 'historical snapshot')}<div class="meta">${esc(r.exit_basis || (r.exit_price != null ? 'Curated exit price' : 'Outcome not yet measured'))}</div>${r.errors?.length ? `<div class="meta">${esc(r.errors.join('; '))}</div>` : ''}</td><td>${link(r.source_url,'src ↗')}<div class="meta" title="${esc(r.note)}">${esc(r.note)}</div></td></tr>`).join('')}</tbody></table></div>
     <p class="meta">Score is a descriptive blend of pre-event volume ratios, not a prediction. Short figures show the net cash from selling $1,000 of stock then covering at the measured close.</p>` : '<p>Smart money feed empty.</p>');
 }
 function renderFx(data) {
@@ -84,12 +120,28 @@ function renderFx(data) {
     <td>${dollars(r.gbp1000_to_usd_before)} / ${dollars(r.gbp1000_to_usd_after)}</td></tr>`).join('')}</tbody></table></div>
     <p class="meta">Quotes are Yahoo 5-minute or hourly FX bars at the same before/after points. AUD/USD and GBP/USD are USD per unit of local currency; rates are rounded to four decimals.</p>` : '<p>FX feed empty.</p>';
 }
-(async () => {
-  const [ev, watch, hist, smart] = await Promise.all([load('events.json'), load('watch.json'), load('history.json'), load('smart.json')]);
-  events = ev && Array.isArray(ev.statements) ? ev : {statements:[],reactions:[]};
-  renderList(); renderWatch(watch); renderSmart(smart); renderFx(smart); renderHistory(hist);
-  const hash = location.hash.slice(1);
-  if (hash && events.statements.some(s => s.statement_id === hash)) select(hash);
-  $('#filters').querySelector('input').addEventListener('input', (e) => { state.q = e.target.value; renderList(); });
-  window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id) select(id); });
-})();
+let refreshInFlight = false;
+let feedHealth = null;
+async function refreshDashboard() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
+  try {
+    const [ev, watch, hist, smart, posts, health] = await Promise.all([
+      load('events.json'), loadLive('watch.json'), load('history.json'),
+      loadLive('smart.json'), loadLive('posts.json'), loadLive('health.json'),
+    ]);
+    events = ev && Array.isArray(ev.statements) ? ev : {statements:[],reactions:[]};
+    feedHealth = health;
+    renderList(); renderWatch(watch); renderSmart(smart); renderFx(smart);
+    renderHistory(hist); renderPosts(posts); renderHealth(health);
+    const hash = location.hash.slice(1);
+    if (hash && events.statements.some(s => s.statement_id === hash)) select(hash);
+  } finally {
+    refreshInFlight = false;
+  }
+}
+$('#filters').querySelector('input').addEventListener('input', (e) => { state.q = e.target.value; renderList(); });
+window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id) select(id); });
+refreshDashboard();
+// Refresh the data and the wall-clock stale warning without requiring a reload.
+setInterval(refreshDashboard, 60000);

@@ -1,0 +1,19 @@
+{
+  "as_of": "2026-12-01T23:02:37.315649+00:00",
+  "last_attempt_at": "2026-12-01T23:02:37.315649+00:00",
+  "errors": [],
+  "run_max_minutes": 120,
+  "source_max_hours": 72,
+  "last_success_at": "2026-12-01T23:02:37.315649+00:00",
+  "latest_post_at": "2026-12-01T21:12:25+00:00",
+  "post_count": 100,
+  "fetched_count": 100,
+  "watch_success_at": "2026-12-01T23:02:37.315649+00:00",
+  "signal_count": 3,
+  "watch_price_error_count": 0,
+  "smart_success_at": "2026-12-01T23:02:37.315649+00:00",
+  "smart_live_rows": 3,
+  "smart_price_error_rows": 0,
+  "status": "healthy",
+  "alerts": []
+}

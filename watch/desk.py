@@ -13,6 +13,8 @@ import datetime as dt
 import html
 import json
 import re
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -49,9 +51,16 @@ BEAR = ("tariff", "ban", "stop", "cancel", "out of control", "resign", "fired",
 
 
 def fetch(url: str) -> bytes:
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=25) as r:
-        return r.read()
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return r.read()
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt == 2 or (isinstance(exc, urllib.error.HTTPError)
+                                and exc.code not in (429, 500, 502, 503, 504)):
+                raise
+            time.sleep(2 ** attempt)
 
 
 def strip_html(value: str) -> str:
@@ -63,26 +72,34 @@ def parse_feed(xml: bytes) -> list[dict]:
     out = []
     for item in root.findall("./channel/item"):
         raw = item.findtext("description", "")
+        title = strip_html(item.findtext("title", ""))
+        body = strip_html(raw)
         out.append({
             "post_id": (item.findtext("guid") or item.findtext("link") or "").strip(),
             "published": (item.findtext("pubDate") or "").strip(),
-            "text": strip_html(f'{item.findtext("title", "")} {raw}'),
+            "text": body if body and title in body else f"{title} {body}".strip(),
             "url": (item.findtext("link") or "").strip(),
         })
     return out
 
 
-def classify(text: str) -> dict | None:
+def matched_targets(text: str) -> list[dict]:
+    """Match whole names/phrases, not Intel inside 'intelligence'."""
     low = text.lower()
-    hit = next(((asset, bench, theme) for keys, asset, bench, theme in TARGETS
-                if any(k in low for k in keys)), None)
-    if not hit:
+    return [{"asset": asset, "benchmark": bench, "theme": theme}
+            for keys, asset, bench, theme in TARGETS
+            if any(re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", low) for k in keys)]
+
+
+def classify(text: str) -> dict | None:
+    hits = matched_targets(text)
+    if not hits:
         return None
-    asset, bench, theme = hit
+    low = text.lower()
     score = sum(w in low for w in BULL) - sum(w in low for w in BEAR)
     if score == 0:
         return None
-    return {"asset": asset, "benchmark": bench, "theme": theme,
+    return {**hits[0],
             "direction": "buy" if score > 0 else "avoid",
             "conviction": min(5, 1 + abs(score)), "sentiment_score": score}
 
@@ -129,8 +146,12 @@ def price_at_or_after(series: list[tuple[dt.datetime, float]], target: dt.dateti
 
 
 def marks(symbol: str, entry: dt.datetime, now: dt.datetime) -> dict:
-    daily = [(t, c) for t, c in bars(symbol, "1d", "1mo") if t <= now]
-    same_day = next(((t, c) for t, c in daily if t.date() == entry.date()), None)
+    # Yahoo timestamps daily bars at the open, not at the close. Never freeze
+    # a still-trading daily bar as a completed close.
+    daily = sorted((t, c) for t, c in bars(symbol, "1d", "1y")
+                   if dt.datetime.combine(t.astimezone(NY).date(), dt.time(16), NY) <= now)
+    same_day = next(((t, c) for t, c in daily
+                     if t.astimezone(NY).date() == entry.astimezone(NY).date()), None)
     if not same_day:
         return {}
     index = daily.index(same_day)
@@ -138,7 +159,7 @@ def marks(symbol: str, entry: dt.datetime, now: dt.datetime) -> dict:
     return {"close": same_day[1], "t2": t2, "close_date": same_day[0].date().isoformat()}
 
 
-def build_signal(post: dict, now: dt.datetime) -> dict | None:
+def build_signal(post: dict, now: dt.datetime, existing: dict | None = None) -> dict | None:
     published = published_dt(post["published"])
     classified = classify(post["text"])
     if not published or not classified or published > now:
@@ -146,7 +167,7 @@ def build_signal(post: dict, now: dt.datetime) -> dict | None:
     eligible_at = published + dt.timedelta(minutes=5)
     if eligible_at > now:
         return None
-    entry_target = eligible_at if is_rth(eligible_at) else next_open(published)
+    entry_target = eligible_at if is_rth(eligible_at) else next_open(eligible_at)
     signal_id = f'{post["post_id"]}-{classified["asset"]}'
     signal = {
         "signal_id": signal_id, "post_id": post["post_id"], "post_url": post["url"],
@@ -161,29 +182,56 @@ def build_signal(post: dict, now: dt.datetime) -> dict | None:
         "excess_close_pct": None, "excess_t2_pct": None,
         "status": "pending_price", "execution": "paper observation only",
     }
+    if existing:
+        for key in ("observed_at", "headline", "direction", "conviction", "thesis",
+                    "entry_price", "entry_at", "benchmark_entry_price",
+                    "close_return_pct", "excess_close_pct", "close_price",
+                    "benchmark_close_price", "close_date"):
+            if existing.get(key) is not None:
+                signal[key] = existing[key]
     try:
-        entry = price_at_or_after(bars(signal["asset"], "5m", "5d"), entry_target, now)
+        entry = signal["entry_price"]
+        if entry is None:
+            series = bars(signal["asset"], "5m", "60d")
+            eligible = [(t, c) for t, c in series if entry_target <= t
+                        and t + dt.timedelta(minutes=5) <= now and is_rth(t)
+                        and t - entry_target < dt.timedelta(days=7)]
+            if eligible:
+                entry_at, entry = eligible[0]
+                signal["entry_at"] = entry_at.isoformat()
         if entry is None:
             return signal
         signal["entry_price"] = round(entry, 4)
-        asset_marks = marks(signal["asset"], entry_target, now)
-        bench_marks = marks(signal["benchmark"], entry_target, now)
+        actual_entry = dt.datetime.fromisoformat(signal.get("entry_at", signal["entry_target"]))
+        asset_marks = marks(signal["asset"], actual_entry, now)
+        bench_marks = marks(signal["benchmark"], actual_entry, now)
         if not asset_marks or not bench_marks or not asset_marks.get("close") or not bench_marks.get("close"):
             return signal
         close = round((asset_marks["close"] / entry - 1) * 100, 2)
         # Benchmark entry is the first 5-minute bar at/after the same target time.
-        bench_entry_series = [(t, c) for t, c in bars(signal["benchmark"], "5m", "5d") if t <= now]
-        bench_entry = price_at_or_after(bench_entry_series, entry_target, now)
+        bench_entry = signal.get("benchmark_entry_price")
+        if bench_entry is None:
+            bench_series = [(t, c) for t, c in bars(signal["benchmark"], "5m", "60d")
+                            if t + dt.timedelta(minutes=5) <= now and is_rth(t)
+                            and t - actual_entry < dt.timedelta(days=1)]
+            bench_entry = price_at_or_after(bench_series, actual_entry, now)
+        signal["benchmark_entry_price"] = bench_entry
         if bench_entry:
             bench_close = round((bench_marks["close"] / bench_entry - 1) * 100, 2)
-            signal["excess_close_pct"] = round(close - bench_close, 2)
-        signal["close_return_pct"] = close
+            if signal["excess_close_pct"] is None:
+                signal["excess_close_pct"] = round(close - bench_close, 2)
+        if signal["close_return_pct"] is None:
+            signal["close_return_pct"] = close
+        signal.setdefault("close_price", asset_marks["close"])
+        signal.setdefault("benchmark_close_price", bench_marks["close"])
+        signal.setdefault("close_date", asset_marks["close_date"])
         if asset_marks.get("t2") and bench_marks.get("t2") and bench_entry:
             t2 = round((asset_marks["t2"] / entry - 1) * 100, 2)
             b_t2 = round((bench_marks["t2"] / bench_entry - 1) * 100, 2)
             signal["t2_return_pct"] = t2
             signal["excess_t2_pct"] = round(t2 - b_t2, 2)
             signal["status"] = "closed"
+            signal["t2_price"] = asset_marks["t2"]
         else:
             signal["status"] = "mark_pending"
     except Exception as exc:
@@ -197,26 +245,49 @@ def merge(existing: list[dict], incoming: list[dict]) -> list[dict]:
     for signal in incoming:
         old = by_id.get(signal["signal_id"])
         # Never overwrite a completed mark with a pending re-fetch.
-        if old and old.get("status") == "closed" and signal.get("status") != "closed":
+        if old and old.get("status") == "closed":
             continue
         by_id[signal["signal_id"]] = signal
     return sorted(by_id.values(), key=lambda s: s.get("published_at", ""))[-200:]
 
 
-def run(feed_xml: bytes | None = None, now: dt.datetime | None = None) -> dict:
+def run(feed_xml: bytes | None = None, now: dt.datetime | None = None,
+        posts: list[dict] | None = None) -> dict:
     now = now or dt.datetime.now(dt.timezone.utc)
-    posts = parse_feed(feed_xml if feed_xml is not None else fetch(FEED))
+    posts = posts if posts is not None else parse_feed(feed_xml if feed_xml is not None else fetch(FEED))
     existing = json.loads(OUT.read_text()) if OUT.exists() else {"signals": []}
-    signals = []
-    for post in posts[:40]:
-        try:
-            signal = build_signal(post, now)
-            if signal:
-                signals.append(signal)
-        except Exception:
+    by_post = {p["post_id"]: p for p in posts}
+    retained, rejected = [], existing.get("rejected_signals", [])
+    for old in existing.get("signals", []):
+        post = by_post.get(old["post_id"])
+        text = post["text"] if post else old.get("headline", "")
+        if not any(h["asset"] == old["asset"] for h in matched_targets(text)):
+            rejected.append({**old, "status": "rejected", "rejected_at": now.isoformat(),
+                             "rejection_reason": "No whole-name company mention (legacy substring match)"})
             continue
+        retained.append(old)
+        # Pending marks still refresh after the post disappears from the RSS.
+        by_post.setdefault(old["post_id"], {
+            "post_id": old["post_id"], "url": old["post_url"], "text": text,
+            "published": dt.datetime.fromisoformat(old["published_at"]).strftime("%a, %d %b %Y %H:%M:%S %z"),
+        })
+    old_by_id = {s["signal_id"]: s for s in retained}
+    signals = []
+    for post in by_post.values():
+        classified = classify(post["text"])
+        if not classified:
+            continue
+        old = old_by_id.get(f'{post["post_id"]}-{classified["asset"]}')
+        if old and old.get("status") == "closed":
+            continue
+        published = published_dt(post["published"])
+        if not old and published and now - published > dt.timedelta(days=55):
+            continue
+        signal = build_signal(post, now, existing=old)
+        if signal:
+            signals.append(signal)
     return {"as_of": now.isoformat(), "source": FEED,
-            "signals": merge(existing.get("signals", []), signals)}
+            "signals": merge(retained, signals), "rejected_signals": rejected}
 
 
 def main() -> None:

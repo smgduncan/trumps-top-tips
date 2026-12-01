@@ -2,9 +2,8 @@ name: Observation desk
 
 on:
   schedule:
-    # Every 15 minutes, US market hours and one overnight sweep (UTC).
-    - cron: '*/15 13-21 * * 1-5'
-    - cron: '0 22 * * 1-5'
+    # Posts arrive overnight and at weekends too. Avoid the busy hour boundary.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -17,23 +16,30 @@ concurrency:
 jobs:
   watch:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Test
-        run: python3 -m unittest discover -s watch -p 'test_*.py'
-      - name: Run paper watch
-        run: python3 watch/desk.py
-      - name: Commit journal only if changed
+        run: |
+          python3 -m unittest discover -s watch -p 'test_*.py'
+          python3 -m unittest discover -s history -p 'test_*.py'
+          node --test test.mjs
+      - name: Collect posts and refresh live research
+        run: python3 -m watch.refresh
+      - name: Commit live journals only if changed
         run: |
           git config user.name "stubot[bot]"
           git config user.email "stubot@users.noreply.github.com"
-          if git diff --quiet -- public/watch.json; then
-            echo "No new signals"
+          git add public/posts.json public/watch.json public/smart.json public/health.json
+          if git diff --cached --quiet; then
+            echo "No journal changes"
           else
-            git add public/watch.json
-            git commit -m "chore: update paper observation journal"
+            git commit -m "chore: refresh live research journals"
+            git pull --rebase origin main
             git push
           fi
+      - name: Fail visibly on feed or price errors
+        run: python3 -m watch.health --check

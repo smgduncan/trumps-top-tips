@@ -29,7 +29,8 @@ class WatchTests(unittest.TestCase):
         post = {"post_id": "1", "published": "Wed, 25 Nov 2026 15:00:00 GMT",
                 "text": "Nvidia is great, great deal", "url": "https://example.com/1"}
         self.assertIsNone(watch.build_signal(post, now))
-        later = watch.build_signal(post, now + dt.timedelta(minutes=2))
+        with patch.object(watch, "bars", return_value=[]):
+            later = watch.build_signal(post, now + dt.timedelta(minutes=2))
         self.assertIsNotNone(later)
         self.assertEqual(later["asset"], "NVDA")
 
@@ -39,6 +40,45 @@ class WatchTests(unittest.TestCase):
         nxt = watch.next_open(dt.datetime(2026, 11, 28, 10, 0, tzinfo=dt.timezone.utc))
         self.assertEqual(nxt.astimezone(watch.NY).weekday(), 0)
 
+    def test_whole_company_names(self):
+        for text in ("Super Intelligence will always win out over Artificial Intelligence.",
+                     "A great Dellusional idea", "The best pineapple", "great intellection"):
+            self.assertIsNone(watch.classify(text), text)
+        self.assertEqual(watch.classify("Great news for INTEL!")["asset"], "INTC")
+        self.assertEqual(watch.classify("Great deal for F-35")["asset"], "LMT")
+        self.assertEqual([x["asset"] for x in watch.matched_targets("Nvidia and Intel")],
+                         ["NVDA", "INTC"])
+
+    def test_close_not_frozen_during_session(self):
+        entry = dt.datetime(2026, 11, 25, 15, tzinfo=dt.timezone.utc)
+        with patch.object(watch, "bars", return_value=[(entry, 21.0)]):
+            self.assertEqual(watch.marks("INTC", entry, entry + dt.timedelta(hours=1)), {})
+            self.assertEqual(watch.marks("INTC", entry, entry + dt.timedelta(hours=7))["close"], 21.0)
+
+    def test_five_minutes_crossing_close_uses_next_session(self):
+        post = {"post_id": "late", "published": "Wed, 25 Nov 2026 20:58:00 GMT",
+                "text": "Intel great deal", "url": "https://example.com/late"}
+        with patch.object(watch, "bars", return_value=[]):
+            result = watch.build_signal(post, dt.datetime(2026, 11, 25, 21, 10, tzinfo=dt.timezone.utc))
+        self.assertEqual(result["entry_target"], "2026-11-26T14:30:00+00:00")
+
+    def test_pending_entry_survives_refetch(self):
+        post = {"post_id": "p", "published": "Wed, 25 Nov 2026 15:00:00 GMT",
+                "text": "Intel great deal", "url": "https://example.com/p"}
+        old = {"entry_price": 20.0, "benchmark_entry_price": 100.0,
+               "observed_at": "2026-11-25T15:10:00+00:00", "close_return_pct": 5.0,
+               "close_price": 21.0, "excess_close_pct": 3.0}
+        daily = [(dt.datetime(2026, 11, 25, 14, 30, tzinfo=dt.timezone.utc), 22.0),
+                 (dt.datetime(2026, 11, 27, 14, 30, tzinfo=dt.timezone.utc), 23.0),
+                 (dt.datetime(2026, 11, 30, 14, 30, tzinfo=dt.timezone.utc), 24.0)]
+        with patch.object(watch, "bars", return_value=daily):
+            result = watch.build_signal(post, dt.datetime(2026, 11, 30, 22, tzinfo=dt.timezone.utc), old)
+        self.assertEqual(result["entry_price"], 20.0)
+        self.assertEqual(result["observed_at"], old["observed_at"])
+        self.assertEqual(result["close_return_pct"], 5.0)
+        self.assertEqual(result["close_price"], 21.0)
+        self.assertEqual(result["t2_return_pct"], 20.0)
+
     def test_price_and_merge(self):
         series = [(dt.datetime(2026, 11, 25, 15, 0, tzinfo=dt.timezone.utc), 10.0),
                   (dt.datetime(2026, 11, 25, 15, 5, tzinfo=dt.timezone.utc), 11.0)]
@@ -47,6 +87,7 @@ class WatchTests(unittest.TestCase):
         a = {"signal_id": "x", "status": "closed", "close_return_pct": 4.0}
         b = {"signal_id": "x", "status": "pending_price", "close_return_pct": None}
         self.assertEqual(watch.merge([a], [b]), [a])
+        self.assertEqual(watch.merge([a], [{**a, "close_return_pct": 99.0}]), [a])
 
     def test_build_signal_with_market_bars(self):
         post = {"post_id": "77", "published": "Wed, 25 Nov 2026 15:00:00 GMT",

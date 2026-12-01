@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-01T10:16:15.067198+00:00",
+  "as_of": "2026-12-01T23:02:37.315649+00:00",
   "source": "https://trumpstruth.org/feed",
   "signals": [
     {
@@ -70,7 +70,9 @@
       "excess_t2_pct": -2.07,
       "status": "closed",
       "execution": "paper observation only"
-    },
+    }
+  ],
+  "rejected_signals": [
     {
       "signal_id": "https://www.trumpstruth.org/statuses/43772-INTC",
       "post_id": "https://www.trumpstruth.org/statuses/43772",
@@ -91,8 +93,10 @@
       "t2_return_pct": null,
       "excess_close_pct": 1.33,
       "excess_t2_pct": null,
-      "status": "mark_pending",
-      "execution": "paper observation only"
+      "status": "rejected",
+      "execution": "paper observation only",
+      "rejected_at": "2026-12-01T23:00:52.007043+00:00",
+      "rejection_reason": "No whole-name company mention (legacy substring match)"
     },
     {
       "signal_id": "https://www.trumpstruth.org/statuses/43771-INTC",
@@ -114,8 +118,10 @@
       "t2_return_pct": null,
       "excess_close_pct": 1.33,
       "excess_t2_pct": null,
-      "status": "mark_pending",
-      "execution": "paper observation only"
+      "status": "rejected",
+      "execution": "paper observation only",
+      "rejected_at": "2026-12-01T23:00:52.007043+00:00",
+      "rejection_reason": "No whole-name company mention (legacy substring match)"
     }
   ]
 }

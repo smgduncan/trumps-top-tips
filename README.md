@@ -5,8 +5,8 @@ statement becomes public, is there still a measurable market reaction?** It
 does not claim to know what he or his circle traded first, and it is not
 investment advice.
 
-The site is a dependency-free static dashboard (`public/`). It reads three JSON
-files and works on Vercel with `outputDirectory: public`.
+The site is a dependency-free static dashboard (`public/`). It reads JSON
+journals and works on Vercel with `outputDirectory: public`.
 
 ## What is here
 
@@ -22,8 +22,15 @@ files and works on Vercel with `outputDirectory: public`.
   proxy price would be worth at the measured close/T+2 mark, and (in the
   history feed) at the latest daily close when the backfill ran. These are
   illustrations from closing prices, not statements about a real fill.
-- `.github/workflows/watch.yml` — scheduled tick that fetches a public Trump
-  post archive, applies the pre-registered rule, and commits only `watch.json`.
+- `public/posts.json` — persistent archive of all dated RSS posts, including
+  neutral and unrelated posts. First collection times are retained.
+- `public/smart.json` — pre-statement volume/price measurements for new company
+  mentions, plus preserved curated historical rows.
+- `public/health.json` — last collection/processing success, latest source post,
+  and feed/price failures. The dashboard checks age against the current clock.
+- `.github/workflows/watch.yml` — scheduled collection and live Smart Money
+  refresh every 15 minutes, all day, including weekends.
+- `.github/workflows/health.yml` — independent hourly freshness check.
 
 ## Next step 1 — scheduled paper watch
 
@@ -41,8 +48,14 @@ Rule, fixed in code:
 3. The signal, thesis and entry basis are written before close and T+2 marks
    are calculated. Marks use daily closes and a sector ETF benchmark.
 4. Completed marks are never replaced by a later pending re-fetch.
-5. The workflow writes only `public/watch.json`; the dashboard cannot change
-   the archive or the backfill.
+5. The workflow commits only `posts.json`, `watch.json`, `smart.json` and
+   `health.json`. It never changes the curated `events.json` or `history.json`.
+6. All fetched posts are retained, rather than just the first 40 feed entries.
+   Pending observations retry even after leaving the RSS window. Completed
+   observations and recorded entry prices are preserved.
+7. Company matching uses whole names/phrases: "intelligence" is not Intel.
+   The two legacy false Intel signals remain auditable in `rejected_signals`
+   in `watch.json`, but are excluded from active observations.
 
 Run locally:
 
@@ -50,9 +63,52 @@ Run locally:
 python3 -m unittest discover -s watch -p 'test_*.py'
 python3 watch/desk.py --dry-run   # fetch and print, no write
 python3 watch/desk.py             # write public/watch.json
+python3 -m watch.refresh          # collect + watch + Smart Money + health
+python3 -m watch.health --check   # independent freshness validation
 ```
 
-## Next step 2 — historical price backfill
+## Smart Money refresh
+
+Newly archived posts with explicit tracked-company mentions feed Smart Money
+even if the sentiment rule produces no signal. Multiple companies produce
+separate rows. Completed five-minute bars measure the pre-five-minute and
+pre-hour windows; unavailable five-minute history stays blank, never silently
+falls back to an hourly "five-minute" figure. Daily closes are not considered
+complete before 16:00 New York time (conservative on early-close days).
+
+The live before/after illustrations use the completed entry-session close.
+Before-publication prices are research comparisons, not executable signals.
+Late collection is visible through each post's `first_seen_at`; the archive
+does not guarantee contemporaneous receipt. Five-minute data normally covers
+about 55 days. Successful live measurements survive later retention expiry or
+provider outages, and missing prices/outcomes retry on subsequent runs.
+
+Curated rows remain historical snapshots, not a live price feed. Recompute
+them explicitly if needed:
+
+```bash
+python3 history/smart_money.py --dry-run
+python3 history/smart_money.py --refresh-archive
+python3 -m unittest discover -s history -p 'test_*.py'
+node --test test.mjs
+```
+
+## Scheduling and alerts
+
+Collection is requested at UTC minutes 7, 22, 37 and 52, every day. GitHub
+Actions can delay or drop scheduled runs; this is not a 15-minute SLA.
+The independent hourly check fails if collection, watch or Smart Money has
+not succeeded for **120 minutes**, the newest archived post is older than
+**72 hours**, or a feed/price error was recorded. Quiet periods or archive
+publication lag can trigger the source-age warning.
+
+Error details are committed before the workflow fails its final health check.
+The dashboard polls JSON every minute and shows stale warnings even when no
+new deployment happens. Failed Actions runs provide GitHub's normal workflow
+failure notifications, subject to your account's notification preferences.
+There are no Slack, email, or trading actions.
+
+## Historical price backfill
 
 ```bash
 python3 -m unittest discover -s history -p 'test_*.py'

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import vm from 'node:vm';
 const data = JSON.parse(readFileSync(new URL('./public/events.json', import.meta.url)));
 test('all reactions resolve to a statement, with public sources', () => {
   const ids = new Set(data.statements.map(s => s.statement_id));
@@ -8,4 +9,46 @@ test('all reactions resolve to a statement, with public sources', () => {
   assert(data.statements.length && data.reactions.length);
   for (const r of data.reactions) assert(ids.has(r.statement_id));
   for (const row of [...data.statements, ...data.reactions]) assert.equal(new URL(row.source_url).protocol, 'https:');
+});
+
+const elements = new Map();
+const context = vm.createContext({
+  Intl, Date, Number, String, Set,
+  document: {querySelector: selector => {
+    if (!elements.has(selector)) elements.set(selector, {innerHTML:'', setAttribute() {}});
+    return elements.get(selector);
+  }},
+});
+const app = readFileSync(new URL('./public/app.js', import.meta.url), 'utf8');
+vm.runInContext(app.slice(0, app.indexOf('let refreshInFlight')), context);
+const now = Date.parse('2026-12-02T10:00:00Z');
+const status = {
+  last_success_at: new Date(now).toISOString(), watch_success_at: new Date(now).toISOString(),
+  smart_success_at: new Date(now).toISOString(), latest_post_at: new Date(now).toISOString(),
+  errors: [], run_max_minutes:120, source_max_hours:72,
+};
+test('freshness uses wall clock, including missed runs and source lag', () => {
+  assert.equal(context.freshness(status, now).length, 0);
+  assert.equal(context.freshness(status, now + 120 * 60000).length, 0);
+  assert.equal(context.freshness(status, now + 120 * 60000 + 1).length, 3);
+  assert.equal(context.freshness(status, now + 73 * 3600000).length, 4);
+  assert.equal(context.freshness(null, now).length, 1);
+});
+test('health and live-post renderers escape provider text', () => {
+  context.renderHealth({...status, errors:['<img src=x onerror=alert(1)>']});
+  assert(!elements.get('#feed-health').innerHTML.includes('<img'));
+  context.renderPosts({posts:[{text:'<script>alert(1)</script>', published_at:status.latest_post_at}]});
+  assert(!elements.get('#recent-posts').innerHTML.includes('<script>'));
+});
+test('Smart Money shows origin, timestamps, and partial data without inventing values', () => {
+  context.renderSmart({as_of:status.last_success_at, rows:[{
+    headline:'Intel met today', asset:'INTC', published_at:status.latest_post_at,
+    origin:'live', data_status:'partial', errors:['Provider unavailable'],
+  }]});
+  const html = elements.get('#smart-rows').innerHTML;
+  assert(html.includes('Collected post'));
+  assert(html.includes('partial'));
+  assert(html.includes('Provider unavailable'));
+  assert(html.includes('Outcome not yet measured'));
+  assert(html.includes('—'));
 });
