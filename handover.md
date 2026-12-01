@@ -126,3 +126,11 @@ from Vercel builds and read from raw GitHub, like the other four.
 
 Validation: 32 Python tests (15 watch, 17 history) and 5 Node tests pass. A real
 refresh was healthy and the section rendered locally with no page errors.
+
+Post-push (scorecard): `0be4a01` deployed (READY); the journal commit
+`334f825` was skipped by Vercel as intended. A dispatched run passed (15 + 17
+Python, 5 Node tests, healthy) and the live section 05 shows the figures above.
+As of 23:25 UTC no *scheduled* run has fired yet under the new cron (only
+manual dispatches since the 23:08 UTC push). GitHub can take a while to pick
+up a changed schedule; the hourly Feed freshness check will go red if
+collection stays silent for two hours.
