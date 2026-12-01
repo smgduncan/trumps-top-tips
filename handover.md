@@ -75,3 +75,19 @@ orders, brokerage keys or trading actions.
 - Pre-market or overnight posts have no regular-session five-minute bars, so
   their pre-event volume fields stay blank and the row is `partial`.
 - Repository history grows with a journal commit roughly every 15 minutes.
+
+## Post-push checks (2 December, Sydney morning)
+
+- Pushed `24e29ff` to main. The gh token needed the `workflow` scope, which
+  Stuart granted.
+- Manually dispatched runs: Observation desk succeeded (15 + 11 Python tests,
+  4 Node tests, "Pipeline healthy: 100 posts, 3 signals, 3 live Smart Money
+  rows", journal commit `9700b85`). Feed freshness succeeded.
+- Vercel: `24e29ff` deployed (READY). The journal-only `9700b85` was skipped
+  by `ignoreCommand` (CANCELED), as intended.
+- Live site after the ~5-minute raw GitHub cache expired: Smart Money
+  "As of 02 Dec 2026, 10:09" with collected-post rows; Signal watch shows the
+  3 NVDA signals, with the false INTC rows removed; feed banner "Feed checks are
+  current".
+- Next check: confirm the scheduled runs at :07/:22/:37/:52 actually appear in
+  the Actions list over the next day, and that Feed freshness stays green.
