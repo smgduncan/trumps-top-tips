@@ -16,10 +16,10 @@ const num = (v) => v == null ? '—' : Number(v).toLocaleString('en-AU');
 const rate = (v) => v == null ? '—' : Number(v).toFixed(4);
 const link = (u, label) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '';
 const load = async (url) => { try { const r = await fetch(url, {cache:'no-store'}); return r.ok ? await r.json() : null; } catch { return null; } };
-// Journal-only commits skip Vercel builds (hobby deploy limits), so live journals
-// are read from GitHub, falling back to the deployed copy.
-const LIVE = 'https://raw.githubusercontent.com/smgduncan/trumps-top-tips/main/public/';
-const loadLive = async (name) => (await load(LIVE + name)) || load(name);
+// Live journals are published to MongoDB Atlas by the home server and served
+// by the /api/journal function, falling back to the deployed copy.
+const LIVE = (name) => `/api/journal?name=${name.replace(/\.json$/, '')}`;
+const loadLive = async (name) => (await load(LIVE(name))) || load(name);
 let events = {statements:[],reactions:[]}, state = {q:'', id:null};
 
 function freshness(data, now = Date.now()) {

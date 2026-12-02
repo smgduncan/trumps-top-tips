@@ -28,9 +28,10 @@ journals and works on Vercel with `outputDirectory: public`.
   mentions, plus preserved curated historical rows.
 - `public/health.json` — last collection/processing success, latest source post,
   and feed/price failures. The dashboard checks age against the current clock.
-- `.github/workflows/watch.yml` — scheduled collection and live Smart Money
-  refresh every 15 minutes, all day, including weekends.
-- `.github/workflows/health.yml` — independent hourly freshness check.
+- `watch/local_job.py` + `ops/install_launchd.py` — the live collector: a
+  launchd job on the M1Pro home server (see "Live collector" below).
+- `watch/atlas.py` + `api/journal.py` — journal publishing to MongoDB Atlas
+  and the Vercel function that serves them to the dashboard.
 
 ## Next step 1 — scheduled paper watch
 
@@ -48,8 +49,8 @@ Rule, fixed in code:
 3. The signal, thesis and entry basis are written before close and T+2 marks
    are calculated. Marks use daily closes and a sector ETF benchmark.
 4. Completed marks are never replaced by a later pending re-fetch.
-5. The workflow commits only `posts.json`, `watch.json`, `smart.json` and
-   `health.json`. It never changes the curated `events.json` or `history.json`.
+5. The collector publishes five live journals to Atlas. It never changes
+   the curated `events.json` or `history.json`.
 6. All fetched posts are retained, rather than just the first 40 feed entries.
    Pending observations retry even after leaving the RSS window. Completed
    observations and recorded entry prices are preserved.
@@ -95,18 +96,122 @@ node --test test.mjs
 
 ## Scheduling and alerts
 
-Collection is requested at UTC minutes 7, 22, 37 and 52, every day. GitHub
-Actions can delay or drop scheduled runs; this is not a 15-minute SLA.
-The independent hourly check fails if collection, watch or Smart Money has
-not succeeded for **120 minutes**, the newest archived post is older than
-**72 hours**, or a feed/price error was recorded. Quiet periods or archive
-publication lag can trigger the source-age warning.
+Collection runs on the always-on M1Pro home server as a user LaunchAgent
+(`com.trumpstoptips.prototype`): RSS collection every **60 seconds**, full
+price analysis every **900 seconds**, all day. A kernel file lock prevents
+overlapping runs; logs rotate at 1 MiB. After every tick the job publishes
+the five journals to MongoDB Atlas; a publish failure is recorded in
+`job.json`/`job.log` without affecting collection.
 
-Error details are committed before the workflow fails its final health check.
-The dashboard polls JSON every minute and shows stale warnings even when no
-new deployment happens. Failed Actions runs provide GitHub's normal workflow
-failure notifications, subject to your account's notification preferences.
-There are no Slack, email, or trading actions.
+The dashboard polls `/api/journal?name=...` every minute and shows a stale
+banner (wall-clock based) when the newest health journal is old, which is how
+a sleeping or offline home server becomes visible. There are no GitHub
+Actions runners and no Slack, email, or trading actions.
+
+## Live collector (M1Pro launchd + MongoDB Atlas)
+
+The live collector runs on the always-on M1Pro home server. It collects the
+RSS source every **60 seconds** and runs the full price analysis every
+**900 seconds**. After each tick it publishes the five journals to the shared
+MongoDB Atlas cluster (database `melbourne_cup_2026`, collection
+`trumps_journals` — the existing Atlas user is scoped to that database).
+The Vercel function `api/journal.py` serves them; the dashboard falls back
+to the deployed JSON copies. Live data no longer touches GitHub.
+
+Installed on `m1pro.local`:
+
+- Code: `/Users/stuartduncan/Services/trumps-top-tips-prototype`.
+- LaunchAgent: `~/Library/LaunchAgents/com.trumpstoptips.prototype.plist`.
+- State: `~/Library/Application Support/TrumpsTopTipsPrototype`.
+- `job.json` records each attempt, collection/analysis successes and errors.
+  The five isolated research journals live in the state's `public/` directory.
+- `job.log` rotates at 1 MiB, retaining three backups. Separate launchd stdout
+  and stderr logs capture startup errors.
+
+The first run seeds journals from the packaged snapshot, preserving existing
+measurements and collection times. Later runs never reseed them. A kernel
+file lock prevents overlapping ticks, including manual invocations. No missed
+interval is replayed while an earlier run is still executing.
+
+To install a fresh copy on another Mac, run from its project directory:
+
+```bash
+/opt/homebrew/bin/python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python ops/install_launchd.py \
+  --state-dir "$HOME/Library/Application Support/TrumpsTopTipsPrototype"
+```
+
+The installer refuses to overwrite an existing agent. It uses the installing
+interpreter's absolute path, not macOS's older system Python. This is a user
+LaunchAgent: it starts when Stuart logs in after reboot, not before login.
+It cannot collect while the machine is asleep or disconnected.
+
+Inspect or stop it on the M1Pro:
+
+```bash
+launchctl print "gui/$(id -u)/com.trumpstoptips.prototype"
+launchctl bootout "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.trumpstoptips.prototype.plist"
+```
+
+To restart a stopped agent, use `launchctl bootstrap` with the same domain and
+plist path. Stopping does not delete its journals or uninstall the plist.
+Local scheduling removes GitHub runner delays, not upstream RSS lag.
+
+Atlas credentials live in `mongo.env` (chmod 600) in the job's state
+directory: `MONGO_URI` plus `MONGO_DB=melbourne_cup_2026`. The job's Python
+is the project `.venv` (pymongo installed). On Vercel, set `MONGO_URI` for
+Production. `MONGO_DB` is optional and defaults to `melbourne_cup_2026`.
+
+## Logged-out Truth Social browser prototype
+
+An additional, separate LaunchAgent, `com.trumpstoptips.truth-browser`, is
+installed on the M1Pro. It uses Chrome with Playwright in `.browser-venv`;
+the pinned dependency is in `ops/browser-requirements.txt`. It never attaches
+to an existing browser, imports cookies, loads an account profile, or logs in.
+Every attempt creates a temporary browser with a fresh context. Any
+unexpected Truth Social Authorization header is aborted, without logging
+its value.
+
+The reader opens only Trump's public profile and listens for the timeline
+response the website itself requests. It does not call the API separately,
+scroll for backfill, spoof its user agent, use stealth/proxies, or solve
+CAPTCHAs. Reposts retain their original author and Trump's repost timestamp.
+
+**Actual M1Pro result:** the public page's account lookup returned HTTP 403
+and the page showed "Not found", with zero initial cookies and zero
+Authorization requests. No direct posts were collected. The agent is
+therefore installed **paused**, not a working replacement for RSS.
+
+State: `~/Library/Application Support/TrumpsTopTipsTruthBrowser`. `job.json`
+records the block and browser audit. Successful future reads would write a
+separate `posts.json` with stable direct IDs and first-receipt timestamps.
+These files are not merged with RSS or published.
+
+When enabled, launchd requests a tick every five minutes. Login walls,
+challenges, HTTP 401/403/429 on the profile or required account endpoints,
+and unreadable timelines latch an indefinite pause. Paused ticks perform
+no browser or network work. Transient browser/network errors back off,
+starting at 15 minutes and capped at six hours. Logs rotate at 1 MiB with
+three backups; a file lock prevents overlapping attempts.
+
+Inspect or unload:
+
+```bash
+launchctl print "gui/$(id -u)/com.trumpstoptips.truth-browser"
+launchctl bootout "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.trumpstoptips.truth-browser.plist"
+```
+
+Unpausing requires an explicit manual change to `job.json` after review.
+Do not clear the pause automatically to get around an access block. Truth
+Social's terms restrict automated extraction; no account does not mean
+permission, or protection against IP/browser blocking.
+
+`ops/browser_smoke.py` tests the real reader in Chrome against fully
+intercepted offline fixtures (success, HTTP block and aborted Authorization).
+Those passing checks validate the mechanism, not live Truth Social access.
 
 ## Historical price backfill
 
@@ -130,8 +235,8 @@ curated reported move by more than 2 percentage points are flagged `⚠` and
   tradable recommendations.
 - A reported move can include price discovery before the post. Several archive
   examples reversed within a day or two.
-- The GitHub Actions job is a research experiment, not a trading bot: no
-  brokerage keys, no real orders, no position sizing.
+- The collector is a research experiment, not a trading bot: no brokerage
+  keys, no real orders, no position sizing.
 
 ## Deployment
 
@@ -155,7 +260,7 @@ trades five minutes later could make money:
   the close still available.
 - **Unusual pre-post volume:** median pre-hour volume ratio and share above 2×.
 - **Collection delay:** publication to first collection, excluding the initial
-  backfill. This is bounded below by the 15-minute poll.
+  backfill. Collection now polls every minute; upstream RSS lag remains unknown.
 - **Opportunity rate:** posts per day, tracked-company mentions, mentions in US
   regular hours, and signals, over the last 7 days.
 - **Curated archive** is shown separately: it was hand-picked with hindsight.

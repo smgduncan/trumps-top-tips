@@ -134,3 +134,147 @@ As of 23:25 UTC no *scheduled* run has fired yet under the new cron (only
 manual dispatches since the 23:08 UTC push). GitHub can take a while to pick
 up a changed schedule; the hourly Feed freshness check will go red if
 collection stays silent for two hours.
+
+## M1Pro launchd prototype (2 December, 13:14 Sydney)
+
+Stuart confirmed that the M1Pro runs continuously as the home server and
+requested a launchd prototype. Connected using the existing trusted SSH host
+`m1pro.local`. Its old `~/trumps-top-tips` checkout and all existing
+`com.stustoptips.*` and home-automation jobs were left untouched.
+
+- New code copy: `/Users/stuartduncan/Services/trumps-top-tips-prototype`.
+- New user LaunchAgent:
+  `~/Library/LaunchAgents/com.trumpstoptips.prototype.plist`, loaded in
+  `gui/501`, with `RunAtLoad` and `StartInterval: 60`.
+- Interpreter: Homebrew Python 3.14, resolved to an absolute path. The system
+  Python is 3.9, too old for the existing project.
+- `watch/local_job.py` collects the existing RSS source every minute. The
+  first tick and every 15 minutes thereafter run the full research refresh.
+  A failed tick exits nonzero and is retried at the next scheduled interval;
+  price analysis runs on the 15-minute interval.
+- Separate state:
+  `~/Library/Application Support/TrumpsTopTipsPrototype`. Its `public/`
+  contains the five journals. They are seeded once from the packaged snapshot
+  so old measurements and first-seen times survive. Curated events remain
+  read-only in the code copy.
+- `job.json` records attempts, run count, collection/analysis successes,
+  latest post and errors. `job.log` rotates at 1 MiB with three backups.
+  `launchd.out.log` and `launchd.err.log` capture startup errors.
+- A kernel file lock prevents manual/scheduled overlap and releases on crash.
+- `ops/install_launchd.py` creates and bootstraps the agent, refusing to
+  overwrite an existing plist. README includes install/status/stop commands.
+
+Validation on the delivered M1Pro code: 37 Python tests (20 watch, 17 history)
+and 5 Node tests pass, including the real-entry-point overlap test. Initial
+full refresh: **4.71 seconds**, healthy, 101 posts, 3 signals and 3 live Smart
+Money rows. Subsequent collection ticks logged **1.32 and 1.16 seconds**.
+An event-based observer confirmed two further automatic scheduled ticks,
+reaching run count 4 at `2026-12-02T02:14:35Z`, healthy with no errors.
+
+This is a shadow prototype: **no GitHub commits/pushes, no live-site cutover,
+no trading, and no GitHub workflow changes**. Local implementation/docs are
+not committed or pushed. The existing public dashboard still uses GitHub's
+journals. A later cutover needs a publishing strategy that preserves
+one-minute collection timestamps without minute-by-minute Git commits.
+
+Limits: still uses trumpstruth.org with unknown source lag. This LaunchAgent
+starts at user login after reboot, not before login, and cannot collect
+while the server sleeps or has no network. The current GUI domain was
+available and bootstrap succeeded.
+
+Validation also exposed an existing pipeline test that did not redirect the
+scorecard output into its temporary directory. Fixed that isolation leak
+and restored only the fixture-generated journal change. Tests now leave
+all five source journals unchanged.
+
+To stop without deleting data (run on M1Pro):
+
+```bash
+launchctl bootout "gui/$(id -u)" \
+  "$HOME/Library/LaunchAgents/com.trumpstoptips.prototype.plist"
+```
+
+Use `launchctl bootstrap` with the same domain and plist to restart. The
+plist remains installed unless deliberately removed.
+
+## Direct browser prototype (2 December, 13:24 Sydney)
+
+Stuart requested a browser-based direct Truth Social process, explicitly
+without a user account. Added `watch/browser_source.py`, `watch/browser_job.py`,
+8 unit tests and `ops/browser_smoke.py`. The installer now accepts
+`--collector browser` without changing the default RSS agent.
+
+- Uses the M1Pro's installed Google Chrome 158 and Playwright 1.65.3
+  (current release verified against PyPI), in the prototype's `.browser-venv`.
+  An initial older automation version timed out; the matched version launched
+  successfully. No separate Chrome was installed and no user profile touched.
+- Each attempt launches temporary, headless Chrome with a fresh,
+  non-persistent context. No login, storage-state import, persistent cookies,
+  proxies, stealth, CAPTCHA solving, or user-agent spoofing.
+- Captures the website's naturally requested public timeline JSON; does not
+  make additional API fetches. Unexpected Truth Social Authorization headers
+  are aborted; header values are never saved or logged.
+- Preserves exact original publication timestamps, direct IDs, media metadata,
+  and the distinct author/time of reposts. Archives only validated batches.
+- New LaunchAgent:
+  `~/Library/LaunchAgents/com.trumpstoptips.truth-browser.plist`.
+  Interpreter: `.browser-venv/bin/python`, interval 300 seconds, RunAtLoad.
+- New independent state:
+  `~/Library/Application Support/TrumpsTopTipsTruthBrowser`.
+  A block latches `paused: true` in `job.json`; subsequent ticks do no browser
+  or network work. No automatic clearing of the pause. Transient errors back
+  off from 15 minutes up to six hours. Kernel overlap lock and rotating logs.
+
+**Actual live probe:** fresh Chrome had 0 initial cookies and sent 0
+Authorization requests. Truth Social returned HTTP 403 on account lookup
+and rendered "Not found / This resource could not be found", with no timeline
+response or posts. This proves logged-out access was blocked from this
+browser/network, not that an account was used. The exact blocking rule is
+unknown. The probe took 22.56 seconds including its response deadline.
+
+The agent was installed already **paused**, recording this observed probe
+result, so installation did not trigger another live attempt. It is not a
+working direct feed. The existing one-minute RSS prototype and all public
+GitHub/Vercel behaviour remain unchanged.
+
+Validation: 45 Python tests (28 watch, 17 history) and 5 Node tests pass.
+Real Chrome offline smoke scenarios pass: public timeline extraction,
+HTTP 403 detection, and aborting an unexpected Authorization request.
+All fixture traffic is intercepted; those successes are not evidence that
+Truth Social live access works. No tests alter the five source journals.
+
+The terms restriction on automated extraction still applies; lack of a user
+account does not eliminate IP/browser blocking or confer permission.
+README includes status and unload commands. Code/docs remain uncommitted.
+
+## RSS and Atlas cutover (2 December)
+
+Stuart chose to keep RSS, publish the M1Pro journals to the existing Atlas
+cluster, and remove GitHub collection runners. This supersedes the shadow-only
+and GitHub-publishing descriptions above.
+
+- RSS collection: every 60 seconds; full research refresh: every 900 seconds.
+- M1Pro code remains in `~/Services/trumps-top-tips-prototype`; the existing
+  `com.trumpstoptips.prototype` agent now uses that directory's `.venv` Python.
+- `watch/atlas.py` publishes five journals after each tick. Local journals
+  remain the recovery copy. Publishing failures are recorded in `job.json`
+  and `job.log`, independently of collection health.
+- Atlas database: `melbourne_cup_2026`; separate collection: `trumps_journals`.
+  The existing credential lacks access to a new `trumps_top_tips` database,
+  so the code defaults to the verified database without changing Atlas roles.
+  `MONGO_DB` can override this default.
+- M1Pro credentials: mode-600 `mongo.env` in
+  `~/Library/Application Support/TrumpsTopTipsPrototype`. Never commit it.
+- Vercel `api/journal.py` is a read-only public endpoint, restricted to the
+  five known journal names. It reads the server-side `MONGO_URI`, which Stuart
+  has added to Production. The browser never receives database credentials.
+- Dashboard now polls `/api/journal?name=...` rather than raw GitHub, with
+  deployed JSON snapshots as fallback. Curated data remains static.
+- Both scheduled workflows, `watch.yml` and `health.yml`, are removed.
+  GitHub holds code and snapshot data only. No recurring data commits.
+- Direct browser experiment remains paused after its observed 403.
+
+Pre-push validation: all five Atlas documents were written and read back.
+The reinstalled LaunchAgent's first tick published successfully, healthy,
+101 posts, no publish error, about 1.91 seconds. Full test suite: 56 Python
+(39 watch, 17 history) and 5 Node tests. Post-push live checks follow below.

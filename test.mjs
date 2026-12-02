@@ -21,6 +21,22 @@ const context = vm.createContext({
 });
 const app = readFileSync(new URL('./public/app.js', import.meta.url), 'utf8');
 vm.runInContext(app.slice(0, app.indexOf('let refreshInFlight')), context);
+test('live data uses Atlas API with a deployed snapshot fallback', async () => {
+  const calls = [];
+  context.fetch = async (url) => {
+    calls.push(url);
+    return {ok:true, json:async () => ({source:'atlas'})};
+  };
+  assert.equal((await vm.runInContext("loadLive('posts.json')", context)).source, 'atlas');
+  assert.deepEqual(calls, ['/api/journal?name=posts']);
+  calls.length = 0;
+  context.fetch = async (url) => {
+    calls.push(url);
+    return {ok:!url.startsWith('/api/'), json:async () => ({source:'snapshot'})};
+  };
+  assert.equal((await vm.runInContext("loadLive('health.json')", context)).source, 'snapshot');
+  assert.deepEqual(calls, ['/api/journal?name=health', 'health.json']);
+});
 const now = Date.parse('2026-12-02T10:00:00Z');
 const status = {
   last_success_at: new Date(now).toISOString(), watch_success_at: new Date(now).toISOString(),

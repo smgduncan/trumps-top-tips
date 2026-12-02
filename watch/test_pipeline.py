@@ -82,6 +82,7 @@ class PipelineTests(unittest.TestCase):
             write(smart_path, {"rows": [{"reaction_id": "old"}]})
             with patch.object(collect, "OUT", posts_path), patch.object(desk, "OUT", watch_path), \
                  patch.object(refresh.smart_money, "OUT", smart_path), patch.object(health, "OUT", root / "health.json"), \
+                 patch.object(refresh.scorecard, "OUT", root / "scorecard.json"), \
                  patch.object(collect, "refresh", side_effect=ValueError("Empty feed")), \
                  patch.object(refresh.smart_money, "refresh", side_effect=ValueError("Price outage")), \
                  patch("sys.stdout", new_callable=io.StringIO):
