@@ -277,4 +277,18 @@ and GitHub-publishing descriptions above.
 Pre-push validation: all five Atlas documents were written and read back.
 The reinstalled LaunchAgent's first tick published successfully, healthy,
 101 posts, no publish error, about 1.91 seconds. Full test suite: 56 Python
-(39 watch, 17 history) and 5 Node tests. Post-push live checks follow below.
+(39 watch, 17 history) and 6 Node tests, including API-first loading and
+snapshot fallback.
+
+Post-push checks:
+
+- Cutover commit `689a77d` pushed to main; its Vercel deployment serves the
+  five `/api/journal` routes with HTTP 200.
+- Live dashboard loads all five Atlas endpoints, with no raw GitHub requests,
+  shows "Feed checks are current", 101 retained posts, and no JavaScript errors.
+- M1Pro run count reached 98; scheduled publishing succeeded at
+  `2026-12-02T03:49:41Z`, with no publish error and 2.29 seconds elapsed.
+- Production contains `MONGO_URI`; no additional setting is required because
+  the database default matches the verified collection.
+- Removed the remaining banner text about GitHub scheduling after checking
+  the real page.

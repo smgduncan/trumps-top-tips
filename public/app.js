@@ -45,7 +45,7 @@ function renderHealth(data) {
   el.innerHTML = `<strong>${issues.length ? 'Feed needs attention' : 'Feed checks are current'}</strong>
     <p class="meta">Last successful collection: ${esc(syd(data?.last_success_at))} · Latest archived post: ${esc(syd(data?.latest_post_at))} · ${num(data?.post_count)} collected posts</p>
     ${issues.length ? `<ul>${issues.map(issue => `<li>${esc(issue)}</li>`).join('')}</ul>` : ''}
-    <p class="meta">Refresh requested every 15 minutes, including nights and weekends. GitHub may delay scheduled runs. Posts come from an independent archive with unknown publication lag.</p>`;
+    <p class="meta">RSS collected every minute on the M1Pro home server; price analysis every 15 minutes. Live journals are served from MongoDB Atlas. The independent archive has unknown publication lag.</p>`;
 }
 function renderPosts(data) {
   const posts = Array.isArray(data?.posts) ? data.posts : [];
